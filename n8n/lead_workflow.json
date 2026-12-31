@@ -1,0 +1,364 @@
+{
+  "name": "Lead Qualification & Auto-Outreach Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-webform",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-webform",
+      "name": "Webhook — Web Form",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [160, 200],
+      "webhookId": "lead-webform"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-whatsapp",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-whatsapp",
+      "name": "Webhook — WhatsApp",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [160, 360],
+      "webhookId": "lead-whatsapp"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-email",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-email",
+      "name": "Webhook — Email",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [160, 520],
+      "webhookId": "lead-email"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ── Channel Normalizer ────────────────────────────────────────────────\n// Maps any input channel to the standard LeadIngest schema\n// expected by FastAPI POST /api/v1/leads/ingest\n\nconst item = $input.item.json;\nconst workflowName = $workflow.name;\n\n// Detect which webhook fired based on the node name\nconst triggerNode = $input.item.pairedItem?.sourceOverride || 'unknown';\n\nlet normalized = {};\n\n// Web Form — fields from a standard HTML form POST\nif ($node[\"Webhook — Web Form\"]?.outputIndex !== undefined ||\n    item.source === 'web_form' || item.form_source) {\n  normalized = {\n    sender_id: item.email || item.phone || item.sender_id || 'webform-' + Date.now(),\n    source: 'web_form',\n    raw_text: item.message || item.inquiry || item.raw_text || '',\n    timestamp: new Date().toISOString(),\n    metadata: {\n      sender_name: (item.first_name || '') + ' ' + (item.last_name || item.name || ''),\n      channel_message_id: 'webform-' + Date.now(),\n      form_page: item.page_url || '',\n    }\n  };\n}\n// WhatsApp Business API — standard webhook payload structure\nelse if (item.source === 'whatsapp' || item.entry || item.object === 'whatsapp_business_account') {\n  const entry = item.entry?.[0];\n  const change = entry?.changes?.[0];\n  const message = change?.value?.messages?.[0];\n  const contact = change?.value?.contacts?.[0];\n\n  normalized = {\n    sender_id: message?.from || item.sender_id || '',\n    source: 'whatsapp',\n    raw_text: message?.text?.body || item.raw_text || item.message || '',\n    timestamp: message?.timestamp\n      ? new Date(parseInt(message.timestamp) * 1000).toISOString()\n      : new Date().toISOString(),\n    metadata: {\n      sender_name: contact?.profile?.name || item.sender_name || '',\n      channel_message_id: message?.id || 'wa-' + Date.now(),\n      phone_number_id: change?.value?.metadata?.phone_number_id || '',\n    }\n  };\n}\n// Email — forwarded from email trigger or IMAP\nelse if (item.source === 'email' || item.from || item.subject) {\n  // Extract plain text from HTML email body if needed\n  const body = item.text || item.body || item.raw_text || '';\n  const cleanBody = body.replace(/<[^>]*>/g, ' ').replace(/\\s+/g, ' ').trim();\n\n  normalized = {\n    sender_id: item.from || item.sender_email || item.sender_id || '',\n    source: 'email',\n    raw_text: cleanBody,\n    timestamp: item.date || new Date().toISOString(),\n    metadata: {\n      sender_name: item.fromName || item.sender_name || '',\n      channel_message_id: item.messageId || 'email-' + Date.now(),\n      subject: item.subject || '',\n    }\n  };\n}\n// Fallback — pass through with minimal normalization\nelse {\n  normalized = {\n    sender_id: item.sender_id || 'unknown-' + Date.now(),\n    source: item.source || 'web_form',\n    raw_text: item.raw_text || item.message || item.text || '',\n    timestamp: new Date().toISOString(),\n    metadata: {\n      sender_name: item.sender_name || item.name || '',\n      channel_message_id: 'fallback-' + Date.now(),\n    }\n  };\n}\n\n// Trim and validate\nnormalized.raw_text = normalized.raw_text.trim();\nnormalized.metadata.sender_name = (normalized.metadata.sender_name || '').trim();\n\nif (!normalized.raw_text) {\n  throw new Error('Normalized payload has empty raw_text — skipping');\n}\n\nreturn { json: normalized };"
+      },
+      "id": "normalizer",
+      "name": "Channel Normalizer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [400, 360]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.FASTAPI_BASE_URL }}/api/v1/leads/ingest",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.FASTAPI_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 30000,
+          "retry": {
+            "enabled": true,
+            "maxRetries": 2,
+            "waitBetweenTries": 2000
+          }
+        }
+      },
+      "id": "fastapi-call",
+      "name": "FastAPI — Classify Lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [640, 360]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "rules": [
+            {
+              "conditions": {
+                "options": { "caseSensitive": false },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.category }}",
+                    "rightValue": "hot",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "hot"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": false },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.category }}",
+                    "rightValue": "warm",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "warm"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": false },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.category }}",
+                    "rightValue": "cold",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "cold"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": false },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.category }}",
+                    "rightValue": "junk",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "junk"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "router",
+      "name": "Route by Category",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [880, 360]
+    },
+    {
+      "parameters": {
+        "jsCode": "// HOT path: send reply + prepare Slack notification\nconst result = $input.item.json;\n\nreturn {\n  json: {\n    // Slack message payload\n    slack_message: {\n      channel: $env.SLACK_HOT_LEADS_CHANNEL || '#hot-leads',\n      text: [\n        `🔥 *HOT LEAD — Action Required*`,\n        ``,\n        `*Score:* ${result.score}/100`,\n        `*Source:* ${result.extracted?.area ? result.extracted.area : 'N/A'}`,\n        ``,\n        `*What they want:*`,\n        result.extracted?.area ? `• Area: ${result.extracted.area}` : '',\n        result.extracted?.budget_max ? `• Budget (max): EGP ${result.extracted.budget_max.toLocaleString()}` : '',\n        result.extracted?.urgency !== 'none' ? `• Urgency: ${result.extracted.urgency}` : '',\n        result.extracted?.unit_type ? `• Unit type: ${result.extracted.unit_type}` : '',\n        ``,\n        `*AI Reasoning:* ${result.reasoning}`,\n        ``,\n        `*Auto-reply sent:* ✅`,\n        `*Lead ID:* ${result.lead_id}`,\n      ].filter(Boolean).join('\\n')\n    },\n    // Pass through for reply node\n    reply_text: result.reply_text,\n    lead_id: result.lead_id,\n  }\n};"
+      },
+      "id": "hot-prep",
+      "name": "Prepare HOT Notification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 160]
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $env.SLACK_HOT_LEADS_CHANNEL || '#hot-leads' }}",
+          "mode": "name"
+        },
+        "text": "={{ $json.slack_message.text }}",
+        "otherOptions": {
+          "mrkdwn": true
+        }
+      },
+      "id": "slack-notify",
+      "name": "Slack — Hot Lead Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1360, 160],
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "slack-credentials",
+          "name": "Slack OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log WARM lead, pass through reply\nconst result = $input.item.json;\nreturn {\n  json: {\n    reply_text: result.reply_text,\n    lead_id: result.lead_id,\n    category: 'warm',\n    score: result.score,\n  }\n};"
+      },
+      "id": "warm-prep",
+      "name": "Prepare WARM Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 360]
+    },
+    {
+      "parameters": {
+        "amount": 24,
+        "unit": "hours"
+      },
+      "id": "warm-wait",
+      "name": "Wait 24h",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1360, 360]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.FASTAPI_BASE_URL }}/api/v1/leads/ingest",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.FASTAPI_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={\n  \"sender_id\": \"{{ $json.lead_id }}\",\n  \"source\": \"web_form\",\n  \"raw_text\": \"[SYSTEM: 24h follow-up trigger for warm lead]\",\n  \"timestamp\": \"{{ new Date().toISOString() }}\",\n  \"metadata\": { \"channel_message_id\": \"followup-{{ Date.now() }}\" }\n}",
+        "options": {}
+      },
+      "id": "warm-followup",
+      "name": "Warm Follow-up Trigger",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1600, 360]
+    },
+    {
+      "parameters": {
+        "jsCode": "// COLD path: minimal logging, pass reply through\nconst result = $input.item.json;\nreturn {\n  json: {\n    reply_text: result.reply_text,\n    lead_id: result.lead_id,\n    category: 'cold',\n  }\n};"
+      },
+      "id": "cold-prep",
+      "name": "Prepare COLD Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 520]
+    },
+    {
+      "parameters": {
+        "jsCode": "// JUNK: log only, no reply\nconst result = $input.item.json;\nconsole.log('[JUNK] Lead flagged as junk:', result.lead_id, '| injection:', result.injection_flagged);\nreturn {\n  json: {\n    lead_id: result.lead_id,\n    action: 'logged_junk',\n    injection_flagged: result.injection_flagged,\n  }\n};"
+      },
+      "id": "junk-log",
+      "name": "Log JUNK (no reply)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 680]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'ok', lead_id: $json.lead_id }) }}",
+        "options": {}
+      },
+      "id": "webhook-response",
+      "name": "Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1840, 400]
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $env.SLACK_ERRORS_CHANNEL || '#errors' }}",
+          "mode": "name"
+        },
+        "text": "=⚠️ *Lead Qualification Error*\n\n*Error:* {{ $json.message || 'Unknown error' }}\n*Timestamp:* {{ new Date().toISOString() }}\n*Node:* {{ $execution.resumeUrl || 'N/A' }}",
+        "otherOptions": {
+          "mrkdwn": true
+        }
+      },
+      "id": "error-handler",
+      "name": "Slack — Error Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [880, 600],
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "slack-credentials",
+          "name": "Slack OAuth2"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook — Web Form": {
+      "main": [[{ "node": "Channel Normalizer", "type": "main", "index": 0 }]]
+    },
+    "Webhook — WhatsApp": {
+      "main": [[{ "node": "Channel Normalizer", "type": "main", "index": 0 }]]
+    },
+    "Webhook — Email": {
+      "main": [[{ "node": "Channel Normalizer", "type": "main", "index": 0 }]]
+    },
+    "Channel Normalizer": {
+      "main": [[{ "node": "FastAPI — Classify Lead", "type": "main", "index": 0 }]]
+    },
+    "FastAPI — Classify Lead": {
+      "main": [[{ "node": "Route by Category", "type": "main", "index": 0 }]]
+    },
+    "Route by Category": {
+      "hot":  [[{ "node": "Prepare HOT Notification", "type": "main", "index": 0 }]],
+      "warm": [[{ "node": "Prepare WARM Reply",       "type": "main", "index": 0 }]],
+      "cold": [[{ "node": "Prepare COLD Reply",       "type": "main", "index": 0 }]],
+      "junk": [[{ "node": "Log JUNK (no reply)",      "type": "main", "index": 0 }]]
+    },
+    "Prepare HOT Notification": {
+      "main": [[{ "node": "Slack — Hot Lead Alert", "type": "main", "index": 0 }]]
+    },
+    "Slack — Hot Lead Alert": {
+      "main": [[{ "node": "Webhook Response", "type": "main", "index": 0 }]]
+    },
+    "Prepare WARM Reply": {
+      "main": [[{ "node": "Wait 24h", "type": "main", "index": 0 }]]
+    },
+    "Wait 24h": {
+      "main": [[{ "node": "Warm Follow-up Trigger", "type": "main", "index": 0 }]]
+    },
+    "Warm Follow-up Trigger": {
+      "main": [[{ "node": "Webhook Response", "type": "main", "index": 0 }]]
+    },
+    "Prepare COLD Reply": {
+      "main": [[{ "node": "Webhook Response", "type": "main", "index": 0 }]]
+    },
+    "Log JUNK (no reply)": {
+      "main": [[{ "node": "Webhook Response", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "error-handler"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "lead-qualifier-portfolio"
+  },
+  "pinData": {},
+  "versionId": "1.0.0",
+  "triggerCount": 3,
+  "tags": [
+    { "createdAt": "2026-08-15", "updatedAt": "2026-08-15", "id": "1", "name": "real-estate" },
+    { "createdAt": "2026-08-15", "updatedAt": "2026-08-15", "id": "2", "name": "ai-agent" },
+    { "createdAt": "2026-08-15", "updatedAt": "2026-08-15", "id": "3", "name": "portfolio" }
+  ]
+}

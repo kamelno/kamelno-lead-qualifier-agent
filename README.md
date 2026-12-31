@@ -1,9 +1,11 @@
 # 🏠 AI Lead Qualification & Auto-Outreach Agent
 
-> **Real estate buyer leads from WhatsApp, web forms, and email — classified, scored, and routed to agents in under 2 minutes.**  
-> Built for the Egypt/MENA market with full Arabic (Egyptian colloquial) support.
+> **Real estate buyer leads from WhatsApp, web forms, and email — classified, scored, and routed to the right agent automatically.**  
+> Designed for the Egypt/MENA market, with Egyptian Arabic support.
 
-![CI](https://github.com/YOUR_USERNAME/lead-qualifier-agent/actions/workflows/ci.yml/badge.svg)
+> **Project status:** portfolio project, built and tested locally (103 automated tests, LLM calls mocked in tests). It has not been deployed for a real agency, and no production impact has been measured. Lint and strict type-check cleanup is in progress.
+
+[![CI](https://github.com/kamelno/kamelno-lead-qualifier-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/kamelno/kamelno-lead-qualifier-agent/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12-blue)
 ![FastAPI](https://img.shields.io/badge/FastAPI-async-green)
 ![License](https://img.shields.io/badge/license-MIT-blue)
@@ -14,7 +16,7 @@
 
 Small real estate agencies in Egypt receive buyer inquiries across WhatsApp, website forms, and email simultaneously. A single agent manually reads and sorts them 3–4 times a day.
 
-**Result:** Hot buyers wait 3–6 hours for a response — and go to a competitor.
+**The risk:** a ready-to-buy lead can wait hours for a reply and contact a competitor in the meantime.
 
 ---
 
@@ -37,7 +39,7 @@ Web Form ──┼──► n8n (normalize) ──► FastAPI ──► Claude L
                                           Handoff
 ```
 
-| Feature | Status |
+| Feature | Status (V1 = implemented and covered by local tests) |
 |---|---|
 | Multi-channel ingestion (WhatsApp / Web / Email) | ✅ V1 |
 | Arabic colloquial NLP (Egyptian dialect) | ✅ V1 |
@@ -49,13 +51,13 @@ Web Form ──┼──► n8n (normalize) ──► FastAPI ──► Claude L
 | Slack human handoff for Hot leads | ✅ V1 |
 | Per-event audit trail (scoring_events table) | ✅ V1 |
 | Docker Compose (single command setup) | ✅ V1 |
-| GitHub Actions CI (lint + type check + tests) | ✅ V1 |
-| **Duplicate detection (sender + content hash)** | 🔧 V2 |
-| **WhatsApp multi-turn AI conversation** | 🔧 V2 |
-| **Property matching engine** | 🔧 V2 |
-| **Google Calendar appointment booking** | 🔧 V2 |
-| **HubSpot / Pipedrive CRM write-back** | 🔧 V2 |
-| **Lead reactivation / follow-up sequences** | 🔧 V2 |
+| GitHub Actions CI (tests blocking; lint + type check informational) | ✅ V1 |
+| **Duplicate detection (sender + content hash)** | 🔧 V2 (partial / in progress) |
+| **WhatsApp multi-turn AI conversation** | 🔧 V2 (partial / in progress) |
+| **Property matching engine** | 🔧 V2 (partial / in progress) |
+| **Google Calendar appointment booking** | 🔧 V2 (partial / in progress) |
+| **HubSpot / Pipedrive CRM write-back** | 🔧 V2 (partial / in progress) |
+| **Lead reactivation / follow-up sequences** | 🔧 V2 (partial / in progress) |
 
 ---
 
@@ -83,8 +85,8 @@ Web Form ──┼──► n8n (normalize) ──► FastAPI ──► Claude L
 
 ### 1. Clone & configure
 ```bash
-git clone https://github.com/YOUR_USERNAME/lead-qualifier-agent.git
-cd lead-qualifier-agent
+git clone https://github.com/kamelno/kamelno-lead-qualifier-agent.git
+cd kamelno-lead-qualifier-agent
 cp .env.example .env
 # Edit .env: set API_KEY and ANTHROPIC_API_KEY
 ```
@@ -177,9 +179,9 @@ lead-qualifier-agent/
 │       ├── crm_service.py             # [V2] HubSpot write-back
 │       └── reactivation_service.py    # [V2] Follow-up sequences
 ├── tests/
-│   ├── unit/                          # 75 tests passing
+│   ├── unit/                          # unit tests
 │   ├── integration/                   # Endpoint tests
-│   └── eval/dataset/leads_eval.json   # 40 labeled leads
+│   └── eval/dataset/leads_eval.json   # 40 labeled leads (live-model accuracy not yet measured)
 ├── n8n/lead_workflow.json             # Importable n8n workflow
 ├── docs/
 │   ├── 01-business-discovery.md
@@ -210,9 +212,11 @@ All endpoints except `/health` require `X-API-Key` header.
 ## 🧪 Tests
 
 ```bash
-pip install -e ".[dev]" aiosqlite
-pytest tests/unit/ tests/integration/ -v
-# 75 tests, 0 failures
+pip install -e ".[dev,gemini]"
+export API_KEY=test-key ANTHROPIC_API_KEY=sk-ant-fake-for-tests
+export DATABASE_URL=postgresql+asyncpg://test:test@localhost:5432/test  # tests use SQLite internally
+pytest tests/unit/ tests/integration/
+# 103 tests passing, ~64% coverage (Dec 2026)
 ```
 
 ---
