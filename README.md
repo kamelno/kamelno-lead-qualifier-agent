@@ -216,7 +216,7 @@ pip install -e ".[dev,gemini]"
 export API_KEY=test-key ANTHROPIC_API_KEY=sk-ant-fake-for-tests
 export DATABASE_URL=postgresql+asyncpg://test:test@localhost:5432/test  # tests use SQLite internally
 pytest tests/unit/ tests/integration/
-# 103 tests passing, ~64% coverage (Dec 2026)
+# 103 tests passing, ~60% line coverage (Dec 2026)
 ```
 
 ---
